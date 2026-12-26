@@ -390,7 +390,7 @@ def _extract_records_chunk(args: tuple) -> tuple:
             skipped += 1
             continue
         for e in ex:
-            if e.get("category") == "exploited":
+            if e.get("category") == "actively-exploited":
                 kev_hits += 1
             if e.get("category") == "malicious-package":
                 malicious += 1
