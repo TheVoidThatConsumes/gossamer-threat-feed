@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Signed build smoke test
+        run: |
+          set -e
+          mkdir -p /tmp/scratchpad/cache /tmp/scratchpad/out
+          python - <<'PY'
+          import json
+          rec = {"id":"GHSA-smoke","summary":"smoke","affected":[{"package":{"ecosystem":"npm","name":"lodash"},"versions":["4.17.20"]}]}
+          bundle = {"fetched_at":"2026-01-01T00:00:00Z","ecosystems":["npm"],
+            "osv":{"npm":{"records":[rec],"url":"u","raw_hash":"h","fetched_at":"t","count":1}},
+            "kev":{"url":"k","raw_hash":"kh","fetched_at":"t","catalog":{"vulnerabilities":[]}},
+            "modified_id":{}}
+          import pathlib
+          pathlib.Path("/tmp/scratchpad/cache/bundle.json").write_text(json.dumps(bundle))
+          PY
+          ssh-keygen -q -t ed25519 -N "" -f /tmp/scratchpad/key
+          printf 'ci namespaces="file" ' > /tmp/scratchpad/allowed_signers
+          cat /tmp/scratchpad/key.pub >> /tmp/scratchpad/allowed_signers
+          gossamer-feed build --cache-dir /tmp/scratchpad/cache --out-dir /tmp/scratchpad/out --sign-key /tmp/scratchpad/key --allowed-signers /tmp/scratchpad/allowed_signers
+          SNAP=$(ls /tmp/scratchpad/out/snapshot-v*.json | head -1)
+          gossamer-feed verify "$SNAP" --allowed-signers /tmp/scratchpad/allowed_signers

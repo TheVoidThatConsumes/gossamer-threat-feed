@@ -12,6 +12,14 @@ from typing import Any, Optional
 
 from . import constants as C
 from . import normalize
+from . import quote as _quote_mod
+
+
+def _sanitize_quote(record: dict) -> object:
+    raw = record.get("details")
+    if not isinstance(raw, str):
+        raw = record.get("summary")
+    return _quote_mod.sanitize(raw)
 
 # A small CWE -> category lookup table. Versioned; unknown CWEs -> unclassified.
 CWE_CATEGORY = {
@@ -337,7 +345,7 @@ def _extract_affected(record: dict, kev: dict, raw_hash: str, source_url: str) -
                     "source_url": source_url,
                     "extractor": "gossamer-feed/extract v1",
                 },
-                "quote": None,
+                "quote": _sanitize_quote(record),
                 "_version": ver,
                 "_name_norm": name_norm,
             }

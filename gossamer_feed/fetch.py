@@ -185,7 +185,20 @@ def fetch_all(ecosystems: tuple[str, ...], cache_dir: Path,
 
     osv = {}
     for eco in ecosystems:
-        osv[eco] = fetch_osv_ecosystem(eco, cache_dir)
+        info = fetch_osv_ecosystem(eco, cache_dir)
+        if incremental_since:
+            filtered = []
+            for rec in info.get("records", []):
+                mod = rec.get("modified") if isinstance(rec, dict) else None
+                if isinstance(mod, str) and mod >= incremental_since:
+                    filtered.append(rec)
+                elif not isinstance(mod, str):
+                    # keep records without a modified date (can't prove staleness)
+                    filtered.append(rec)
+            info["records"] = filtered
+            info["count"] = len(filtered)
+            info["incremental_since"] = incremental_since
+        osv[eco] = info
 
     kev = fetch_kev(cache_dir)
 
