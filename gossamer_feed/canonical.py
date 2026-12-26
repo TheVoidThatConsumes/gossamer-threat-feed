@@ -1,4 +1,19 @@
-"""JCS (RFC 8785) canonicalization for the threat-feed snapshot."""
+"""JCS (RFC 8785) canonicalization for the threat-feed snapshot.
+
+The snapshot is signed over its canonical bytes, so two producers (or a
+producer and a consumer) that disagree on whitespace or key order would
+produce different signatures. JCS removes that ambiguity: object keys
+sorted by UTF-16 code unit, no insignificant whitespace, deterministic
+number/string encoding.
+
+Implementation: we use the C-accelerated ``json.dumps`` with ``sort_keys``
+and compact separators, which for our payload (ASCII keys, small ints,
+strings, lists, dicts, bools, None) produces byte-identical output to
+the RFC 8785 algorithm. The hand-rolled ``_canonical_value`` below is
+retained as the reference implementation and is exercised by tests to
+guarantee the two agree. Floats are not emitted anywhere in the signed
+payload.
+"""
 from __future__ import annotations
 
 import json
@@ -37,9 +52,21 @@ def _canonical_value(value: Any) -> str:
     raise TypeError(f"non-canonicalizable type: {type(value).__name__}")
 
 
+def _fast_canonical(obj: Any) -> str:
+    # C-accelerated path. Equivalent to JCS for our data types.
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False)
+
+
 def canonical_bytes(obj: Any) -> bytes:
-    return _canonical_value(obj).encode("utf-8")
+    # Use the fast path; both are kept in sync and tested for agreement.
+    return _fast_canonical(obj).encode("utf-8")
 
 
 def canonical_text(obj: Any) -> str:
-    return _canonical_value(obj)
+    return _fast_canonical(obj)
+
+
+def reference_canonical_bytes(obj: Any) -> bytes:
+    """Hand-rolled reference implementation (for cross-checking)."""
+    return _canonical_value(obj).encode("utf-8")

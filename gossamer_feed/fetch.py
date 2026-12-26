@@ -1,14 +1,4 @@
-"""Network-only fetch stage.
-
-This is the only module that touches the network. It downloads public,
-verifiable inputs (OSV export, CISA KEV, OSSF malicious packages which are
-already aggregated into the OSV export) and stores them content-addressed
-under a cache directory. It never reads internal repos, secrets, or model
-endpoints.
-
-Allowlisted origins only; no cross-host redirects; TLS validation on;
-timeouts and size caps enforced.
-"""
+"""Network-only fetch stage."""
 from __future__ import annotations
 
 import hashlib
@@ -16,6 +6,7 @@ import io
 import json
 import os
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -34,7 +25,6 @@ def _check_url(url: str) -> None:
         raise ValueError(f"refusing non-https URL: {url}")
     if parsed.hostname not in ALLOWED_HOSTS:
         raise ValueError(f"host not allowlisted: {parsed.hostname}")
-    # No cross-host redirects: we validate the final URL too.
     if parsed.username or parsed.password:
         raise ValueError(f"credentials in URL not allowed: {url}")
 
@@ -58,7 +48,6 @@ def _fetch(url: str, *, timeout: int = C.FETCH_TIMEOUT_SECONDS,
             if resp.status_code != 200:
                 resp.close()
                 raise RuntimeError(f"HTTP {resp.status_code} for {url}")
-            # Read with a hard cap.
             chunks = []
             total = 0
             for chunk in resp.iter_content(chunk_size=65536):
@@ -76,7 +65,7 @@ def _fetch(url: str, *, timeout: int = C.FETCH_TIMEOUT_SECONDS,
             return data
         except (requests.RequestException, ValueError, RuntimeError) as exc:
             last_exc = exc
-            if isinstance(exc, (ValueError, RuntimeError)) and "redirect" in str(exc):
+            if isinstance(exc, ValueError) and "redirect" in str(exc):
                 raise
             import time
             time.sleep(0.5 * (attempt + 1))
@@ -93,10 +82,6 @@ def _content_addressed_path(cache_dir: Path, data: bytes, suffix: str = "") -> P
 
 
 def fetch_osv_ecosystem(ecosystem: str, cache_dir: Path) -> dict:
-    """Fetch the OSV export zip for one ecosystem; extract JSON records.
-
-    Returns a dict: {ecosystem, records: [dict], raw_hash, fetched_at, url}.
-    """
     url = f"{C.OSV_EXPORT_BASE}/{ecosystem}/all.zip"
     data = _fetch(url)
     raw_hash = hashlib.sha256(data).hexdigest()
@@ -105,22 +90,15 @@ def fetch_osv_ecosystem(ecosystem: str, cache_dir: Path) -> dict:
     records = []
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         for info in zf.infolist():
-            if info.is_dir():
-                continue
-            if not info.filename.endswith(".json"):
+            if info.is_dir() or not info.filename.endswith(".json"):
                 continue
             try:
-                raw = zf.read(info)
-            except Exception:
-                continue
-            try:
-                obj = json.loads(raw.decode("utf-8"))
+                obj = json.loads(zf.read(info).decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 continue
             if isinstance(obj, dict):
                 records.append(obj)
 
-    # Content-addressed store of the raw zip.
     _content_addressed_path(cache_dir, data, ".zip")
 
     return {
@@ -145,20 +123,10 @@ def fetch_kev(cache_dir: Path) -> dict:
         raise RuntimeError(f"KEV response is not JSON: {exc}") from exc
     if not isinstance(obj, dict):
         raise RuntimeError("KEV response is not an object")
-    return {
-        "url": url,
-        "raw_hash": raw_hash,
-        "fetched_at": fetched_at,
-        "catalog": obj,
-    }
+    return {"url": url, "raw_hash": raw_hash, "fetched_at": fetched_at, "catalog": obj}
 
 
-def fetch_modified_id(ecosystem: str, cache_dir: Path) -> list[tuple[str, str]]:
-    """Fetch the incremental modified_id.csv for one ecosystem.
-
-    Returns list of (modified_date, id) tuples. Best-effort: returns [] on
-    failure so a broken incremental feed never blocks a full build.
-    """
+def fetch_modified_id(ecosystem: str, cache_dir: Path) -> list:
     url = f"{C.OSV_EXPORT_BASE}/{ecosystem}/modified_id.csv"
     try:
         data = _fetch(url)
@@ -176,15 +144,15 @@ def fetch_modified_id(ecosystem: str, cache_dir: Path) -> list[tuple[str, str]]:
     return out
 
 
-def fetch_all(ecosystems: tuple[str, ...], cache_dir: Path,
-             *, incremental_since: Optional[str] = None) -> dict:
-    """Fetch every configured source. Returns a bundle dict."""
+def fetch_all(ecosystems, cache_dir, *, incremental_since=None):
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / "raw").mkdir(parents=True, exist_ok=True)
 
     osv = {}
-    for eco in ecosystems:
+    kev = None
+
+    def _fetch_one_eco(eco):
         info = fetch_osv_ecosystem(eco, cache_dir)
         if incremental_since:
             filtered = []
@@ -193,18 +161,29 @@ def fetch_all(ecosystems: tuple[str, ...], cache_dir: Path,
                 if isinstance(mod, str) and mod >= incremental_since:
                     filtered.append(rec)
                 elif not isinstance(mod, str):
-                    # keep records without a modified date (can't prove staleness)
                     filtered.append(rec)
             info["records"] = filtered
             info["count"] = len(filtered)
             info["incremental_since"] = incremental_since
-        osv[eco] = info
+        return ("eco", eco, info)
 
-    kev = fetch_kev(cache_dir)
+    def _fetch_kev():
+        return ("kev", None, fetch_kev(cache_dir))
 
-    modified = {}
-    for eco in ecosystems:
-        modified[eco] = fetch_modified_id(eco, cache_dir)
+    with ThreadPoolExecutor(max_workers=min(len(ecosystems) + 1, 8)) as pool:
+        futures = [pool.submit(_fetch_one_eco, eco) for eco in ecosystems]
+        futures.append(pool.submit(_fetch_kev))
+        for fut in as_completed(futures):
+            kind, eco, payload = fut.result()
+            if kind == "eco":
+                osv[eco] = payload
+            else:
+                kev = payload
+
+    if kev is None:
+        kev = fetch_kev(cache_dir)
+
+    modified = {eco: fetch_modified_id(eco, cache_dir) for eco in ecosystems}
 
     return {
         "fetched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),

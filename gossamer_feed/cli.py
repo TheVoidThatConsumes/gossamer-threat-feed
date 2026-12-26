@@ -49,7 +49,18 @@ def cmd_build(args) -> int:
         return 2
 
     from . import extract, correlate, normalize
-    entries, stats = extract.extract_bundle(bundle)
+
+    allowed_packages = None
+    if getattr(args, "packages_file", None):
+        allowed_packages = set()
+        for line in Path(args.packages_file).read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            allowed_packages.add(line.lower())
+
+    entries, stats = extract.extract_bundle(bundle, workers=getattr(args, "workers", 1),
+                                          quotes=not getattr(args, "no_quotes", False))
     entries = correlate.correlate(entries, bundle.get("kev", {}).get("catalog", {}))
 
     # Determine snapshot_version: monotonic from existing out_dir.
@@ -86,7 +97,8 @@ def cmd_build(args) -> int:
         "raw_record_hash": kev.get("raw_hash"),
     })
 
-    doc = build.build_snapshot(entries, sources=sources, snapshot_version=snapshot_version)
+    doc = build.build_snapshot(entries, sources=sources, snapshot_version=snapshot_version,
+                              allowed_packages=allowed_packages)
 
     # Self-validate.
     try:
@@ -106,10 +118,11 @@ def cmd_build(args) -> int:
     target = publish.publish(doc, out_dir, snapshot_version=snapshot_version,
                             sign_key=sign_key, allowed_signers=allowed_signers)
     print(f"built: {target}")
+    from . import publish as _publish
     print(f"  entries: {len(entries)}  (records: {stats['records']}, skipped: {stats['skipped']}, "
           f"kev-hits: {stats['kev_hits']}, malicious: {stats['malicious']})")
     print(f"  snapshot_version: {snapshot_version}")
-    print(f"  digest: {build.digest(doc)}")
+    print(f"  digest: {_publish.file_digest(target)}")
     return 0
 
 
@@ -172,6 +185,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--out-dir", default="./out")
     p_build.add_argument("--sign-key", default=None, help="Path to ed25519 signing key")
     p_build.add_argument("--allowed-signers", default=None)
+    p_build.add_argument("--packages-file", default=None,
+                         help="Only include advisories for packages listed in this file "
+                              "(one name per line; '#' comments). Company-scoped builds.")
+    p_build.add_argument("--workers", type=int, default=1,
+                         help="Number of worker processes for extraction (default 1).")
+    p_build.add_argument("--no-quotes", action="store_true",
+                         help="Skip quote sanitization for a faster facts-only build.")
     p_build.set_defaults(func=cmd_build)
 
     p_verify = sub.add_parser("verify", help="Verify a snapshot (signature + schema + freshness)")

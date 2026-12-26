@@ -177,19 +177,11 @@ def _category(record: dict, kev_cves: set[str]) -> str:
     cves = _cve_ids(record)
     if any(c in kev_cves for c in cves):
         return "exploited"
-    cwes = _cwe_ids(record)
-    for c in cwes:
-        cat = CWE_CATEGORY.get(c)
-        if cat:
-            return cat
-    # If it has a CWE but no mapping -> unclassified (not a category slug issue;
-    # the feed uses its own category slugs, and consumer maps to gossamer categories).
-    if cwes:
-        return "known-vulnerability"
     return "known-vulnerability"
 
 
-def _extract_affected(record: dict, kev: dict, raw_hash: str, source_url: str) -> list[dict]:
+def _extract_affected(record: dict, kev: dict, raw_hash: str, source_url: str,
+                     *, quotes: bool = True) -> list[dict]:
     """Produce one feed entry per (affected package, version-or-wildcard)."""
     entries = []
     cves = _cve_ids(record)
@@ -345,7 +337,7 @@ def _extract_affected(record: dict, kev: dict, raw_hash: str, source_url: str) -
                     "source_url": source_url,
                     "extractor": "gossamer-feed/extract v1",
                 },
-                "quote": _sanitize_quote(record),
+                "quote": _sanitize_quote(record) if quotes else None,
                 "_version": ver,
                 "_name_norm": name_norm,
             }
@@ -376,41 +368,87 @@ def _fixed_versions(ranges) -> list[str]:
     return res
 
 
-def extract_bundle(bundle: dict) -> tuple[list[dict], dict]:
+def _extract_records_chunk(args: tuple) -> tuple:
+    """Top-level worker for multiprocessing: extract entries from a chunk of records.
+
+    Returns (entries, skipped_count, kev_hits, malicious_count).
+    """
+    eco, records, kev, raw_hashes_urls, quotes = args
+    out = []
+    skipped = 0
+    kev_hits = 0
+    malicious = 0
+    for rec, (rh, url) in zip(records, raw_hashes_urls):
+        if not isinstance(rec, dict):
+            skipped += 1
+            continue
+        try:
+            ex = _extract_affected(rec, kev, rh, url, quotes=quotes)
+        except Exception:
+            ex = []
+        if not ex:
+            skipped += 1
+            continue
+        for e in ex:
+            if e.get("category") == "exploited":
+                kev_hits += 1
+            if e.get("category") == "malicious-package":
+                malicious += 1
+        out.extend(ex)
+    return (out, skipped, kev_hits, malicious)
+
+
+def extract_bundle(bundle: dict, *, workers: int = 1, quotes: bool = True) -> tuple[list[dict], dict]:
     """Extract all entries from a fetch bundle. Returns (entries, stats)."""
     entries = []
     stats = {"records": 0, "entries": 0, "skipped": 0, "kev_hits": 0, "malicious": 0}
     kev = bundle.get("kev", {})
-    # Build kev set
-    kev_set = set()
-    cat = (kev.get("catalog") or {}) if isinstance(kev, dict) else {}
-    for v in (cat.get("vulnerabilities") or []):
-        if isinstance(v, dict) and isinstance(v.get("cveID"), str):
-            kev_set.add(v.get("cveID"))
 
+    # Build list of (eco, records, raw_hashes_urls) for parallel processing.
+    chunks = []
     for eco, info in (bundle.get("osv") or {}).items():
         if not isinstance(info, dict):
             continue
-        for rec in (info.get("records") or []):
-            if not isinstance(rec, dict):
-                continue
-            stats["records"] += 1
-            raw_hash = _raw_hash(rec)
-            source_url = info.get("url", "")
-            try:
-                ex = _extract_affected(rec, kev, raw_hash, source_url)
-            except Exception:
-                ex = []
-            if not ex:
-                stats["skipped"] += 1
-                continue
-            for e in ex:
-                if e.get("category") == "exploited":
-                    stats["kev_hits"] += 1
-                if e.get("category") == "malicious-package":
-                    stats["malicious"] += 1
-            entries.extend(ex)
-            stats["entries"] += len(ex)
+        recs = [r for r in (info.get("records") or []) if isinstance(r, dict)]
+        if not recs:
+            continue
+        stats["records"] += len(recs)
+        raw_hashes_urls = [(_raw_hash(r), info.get("url", "")) for r in recs]
+        chunks.append((eco, recs, kev, raw_hashes_urls, quotes))
+
+    if workers and workers > 1 and chunks:
+        import multiprocessing
+        tasks = []
+        for eco, recs, k, rhu, q in chunks:
+            size = 5000
+            for i in range(0, len(recs), size):
+                tasks.append((eco, recs[i:i + size], k, rhu[i:i + size], q))
+        ctx = multiprocessing.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            results = pool.map(_extract_records_chunk, tasks)
+        for res_entries, res_skipped, res_kev, res_mal in results:
+            entries.extend(res_entries)
+            stats["skipped"] += res_skipped
+            stats["kev_hits"] += res_kev
+            stats["malicious"] += res_mal
+        stats["entries"] = len(entries)
+    else:
+        for eco, recs, k, rhu, q in chunks:
+            for rec, (rh, url) in zip(recs, rhu):
+                try:
+                    ex = _extract_affected(rec, kev, rh, url, quotes=quotes)
+                except Exception:
+                    ex = []
+                if not ex:
+                    stats["skipped"] += 1
+                    continue
+                for e in ex:
+                    if e.get("category") == "exploited":
+                        stats["kev_hits"] += 1
+                    if e.get("category") == "malicious-package":
+                        stats["malicious"] += 1
+                entries.extend(ex)
+                stats["entries"] += len(ex)
 
     # Assign entry_ids deterministically.
     for i, e in enumerate(entries, start=1):

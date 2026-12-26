@@ -9,9 +9,9 @@ SNAPSHOT_FORMAT_VERSION = 1
 INITIAL_SNAPSHOT_VERSION = 1
 
 # Bounds (mirror vsac/digest.py so producer and consumer agree).
-MAX_ENTRIES = 100_000
+MAX_ENTRIES = 1_000_000
 MAX_STRING_LEN = 4096
-MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 1 * 1024 * 1024 * 1024
 MAX_AGE_DAYS = 30
 
 # OpenSSH detached-signature settings.

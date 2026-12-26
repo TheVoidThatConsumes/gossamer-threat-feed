@@ -35,9 +35,22 @@ def _sort_key(entry: dict) -> tuple:
 
 
 def build_snapshot(entries: list[dict], *, sources: list[dict], snapshot_version: int,
-                   generated_at: Optional[str] = None) -> dict:
+                   generated_at: Optional[str] = None,
+                   allowed_packages: Optional[set] = None) -> dict:
     if generated_at is None:
         generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    # Company-scoped filtering: only keep advisories for packages in the set.
+    if allowed_packages:
+        filtered = []
+        for e in entries:
+            pkg = e.get("package") or {}
+            eco = (pkg.get("ecosystem") or e.get("ecosystem") or "").strip()
+            name = (pkg.get("name") or e.get("name") or "").strip()
+            key = (eco.lower(), name.lower())
+            if key in allowed_packages or (eco, name) in allowed_packages or name.lower() in allowed_packages:
+                filtered.append(e)
+        entries = filtered
 
     cleaned = [_clean_entry(e) for e in entries]
     # Assign entry_id deterministically by sorted order. Hash the entry
