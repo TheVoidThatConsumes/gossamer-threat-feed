@@ -1,4 +1,4 @@
-# gossamer-threat-feed
+
 
 Signed, deterministic threat-feed snapshots for the Gossamer supply-chain
 security suite (VSAC). Offline by default; online only to fetch public, verifiable
