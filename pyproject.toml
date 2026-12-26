@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gossamer-threat-feed"
+version = "0.1.0"
+description = "Signed, deterministic threat-feed snapshots for the Gossamer supply-chain security suite (OSV + CISA KEV + OSSF malicious packages)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "David Obi", email = "lyricalluxor@gmail.com" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Topic :: Security",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "requests>=2.31,<3",
+]
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "jsonschema>=4.0"]
+[project.urls]
+Homepage = "https://github.com/TheVoidThatConsumes/gossamer-threat-feed"
+Source = "https://github.com/TheVoidThatConsumes/gossamer-threat-feed"
+"Bug Tracker" = "https://github.com/TheVoidThatConsumes/gossamer-threat-feed/issues"
+[project.scripts]
+gossamer-feed = "gossamer_feed.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "gossamer_feed._version.__version__" }
+[tool.setuptools.packages.find]
+include = ["gossamer_feed*"]
+exclude = ["tests*"]
