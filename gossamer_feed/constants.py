@@ -37,7 +37,7 @@ ECOSYSTEMS = ("PyPI", "npm", "crates.io")
 VALID_SEVERITIES = {"critical", "high", "medium", "low", "info", "unknown", "none"}
 
 # Categories owned by this feed.
-VALID_CATEGORIES = {"known-vulnerability", "malicious-package", "exploited"}
+VALID_CATEGORIES = {"known-vulnerability", "malicious-package", "actively-exploited"}
 
 # The "all versions" sentinel for malicious packages.
 ALL_VERSIONS = "*"

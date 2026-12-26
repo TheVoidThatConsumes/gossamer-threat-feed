@@ -59,7 +59,7 @@ def test_kev_overlay():
         "kev": {"catalog": {"vulnerabilities": [{"cveID": "CVE-2021-99999", "dateAdded": "2024-01-01"}]}},
     }
     entries, stats = extract.extract_bundle(bundle)
-    assert entries[0]["category"] == "exploited"
+    assert entries[0]["category"] == "actively-exploited"
     assert entries[0]["exploitation"]["kev"] is True
     assert stats["kev_hits"] == 1
 

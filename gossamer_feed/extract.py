@@ -176,7 +176,7 @@ def _category(record: dict, kev_cves: set[str]) -> str:
         return "malicious-package"
     cves = _cve_ids(record)
     if any(c in kev_cves for c in cves):
-        return "exploited"
+        return "actively-exploited"
     return "known-vulnerability"
 
 
@@ -443,7 +443,7 @@ def extract_bundle(bundle: dict, *, workers: int = 1, quotes: bool = True) -> tu
                     stats["skipped"] += 1
                     continue
                 for e in ex:
-                    if e.get("category") == "exploited":
+                    if e.get("category") == "actively-exploited":
                         stats["kev_hits"] += 1
                     if e.get("category") == "malicious-package":
                         stats["malicious"] += 1
