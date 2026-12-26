@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gossamer-threat-feed"
-version = "0.1.0"
+version = "0.1.1"
 description = "Signed, deterministic threat-feed snapshots for the Gossamer supply-chain security suite (OSV + CISA KEV + OSSF malicious packages)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -35,8 +35,6 @@ Source = "https://github.com/TheVoidThatConsumes/gossamer-threat-feed"
 [project.scripts]
 gossamer-feed = "gossamer_feed.cli:main"
 
-[tool.setuptools.dynamic]
-version = { attr = "gossamer_feed._version.__version__" }
 [tool.setuptools.packages.find]
 include = ["gossamer_feed*"]
 exclude = ["tests*"]
